@@ -3,15 +3,25 @@ import pandas as pd
 from dbctodbf import DBCDecompress
 from dbfread import DBF
 
+import duckdb
+
+from config import (
+    get_data_root,
+    layer_path,
+    validate_nas_mount,
+    validate_nas_writable,
+)
+
 
 class DataConversor:
 
     def __init__(self):
-        self.DIR = "datasus_dbc"
-        self.OUTPUT_DIR = os.path.join(self.DIR, "resultados")
+        self.DATA_ROOT = get_data_root()
+        self.RAW_DIR = os.path.join(self.DATA_ROOT, "raw")
+        self.PROCESSED_DIR = os.path.join(self.DATA_ROOT, "processed")
+        self.CURATED_DIR = os.path.join(self.DATA_ROOT, "curated")
         self.dbc = DBCDecompress()
         self.remover_nulos = True  # valor padrão, perguntado em limpar_arquivos
-        os.makedirs(self.OUTPUT_DIR, exist_ok=True)
 
     def _carregar_colunas_desejadas(self):
         caminho_config = os.path.abspath(
@@ -74,7 +84,7 @@ class DataConversor:
 
         total_inicial = len(df)
 
-        for col in df.select_dtypes(include=['object']).columns:
+        for col in df.select_dtypes(include=['object', 'str']).columns:
             df[col] = df[col].astype(str).str.strip()
             df[col] = df[col].replace(r'^\s*$', pd.NA, regex=True)
 
@@ -96,10 +106,22 @@ class DataConversor:
         return df
 
     def convert_files(self, file_list=None):
-        """Converte arquivos .dbc para .csv, SEM aplicar limpeza (conversão bruta)."""
-        arquivos_para_processar = (
-            file_list if file_list is not None else os.listdir(self.DIR)
-        )
+        """Converte DBCs para CSV e Parquet brutos na camada processed."""
+        raw_root = validate_nas_writable()
+        raw_dir = os.path.join(raw_root, "raw")
+        if file_list is None:
+            arquivos_para_processar = []
+            for root, _, files in os.walk(raw_dir):
+                arquivos_para_processar.extend(
+                    os.path.join(root, name)
+                    for name in files
+                    if name.lower().endswith(".dbc")
+                )
+        else:
+            arquivos_para_processar = [
+                path if os.path.isabs(path) else os.path.join(raw_dir, path)
+                for path in file_list
+            ]
 
         if not arquivos_para_processar:
             print("Nenhum arquivo para processar.")
@@ -108,44 +130,76 @@ class DataConversor:
         print(f"\nIniciando conversão de {len(arquivos_para_processar)} arquivos...")
         convertidos = []
 
-        for archive in arquivos_para_processar:
-            if archive.lower().endswith(".dbc"):
-                try:
-                    dbc_path = os.path.join(self.DIR, archive)
-                    dbf_path = os.path.join(self.OUTPUT_DIR, archive.replace(".dbc", ".dbf"))
-                    csv_path = os.path.join(self.OUTPUT_DIR, archive.replace(".dbc", ".csv"))
-                    csv_name = os.path.basename(csv_path)
+        for dbc_path in arquivos_para_processar:
+            if not dbc_path.lower().endswith(".dbc"):
+                continue
 
+            try:
+                relative_path = os.path.relpath(dbc_path, raw_dir)
+                if relative_path == os.pardir or relative_path.startswith(
+                    os.pardir + os.sep
+                ):
+                    raise ValueError("O arquivo DBC precisa estar dentro da camada raw.")
+
+                output_dir = layer_path(
+                    "processed", os.path.dirname(relative_path), create=True
+                )
+                basename = os.path.splitext(os.path.basename(dbc_path))[0]
+                csv_path = os.path.join(output_dir, basename + ".csv")
+                parquet_path = os.path.join(output_dir, basename + ".parquet")
+                dbf_path = os.path.join(output_dir, basename + ".dbf")
+
+                if os.path.exists(csv_path) and os.path.exists(parquet_path):
+                    print(f"Pulando, CSV e Parquet já existem: {csv_path}")
+                    convertidos.append(csv_path)
+                    continue
+
+                print(f"Processando: {dbc_path}")
+                if not os.path.exists(csv_path) or not os.path.exists(parquet_path):
                     if os.path.exists(csv_path):
-                        print(f"Pulando, já existe: {csv_path}")
-                        convertidos.append(csv_name)
-                        continue
+                        df = pd.read_csv(csv_path, low_memory=False)
+                    else:
+                        try:
+                            self.dbc.decompressFile(dbc_path, dbf_path)
+                            table = DBF(dbf_path, encoding="latin1")
+                            df = pd.DataFrame(iter(table))
+                            df.to_csv(csv_path, index=False)
+                        finally:
+                            if os.path.exists(dbf_path):
+                                os.remove(dbf_path)
 
-                    print(f"Processando: {archive}")
+                    if not os.path.exists(parquet_path):
+                        df.to_parquet(parquet_path, index=False)
 
-                    self.dbc.decompressFile(dbc_path, dbf_path)
-
-                    table = DBF(dbf_path, encoding="latin1")
-                    df = pd.DataFrame(iter(table))
-
-                    df.to_csv(csv_path, index=False)
-
-                    os.remove(dbf_path)
-
-                    print(f"✔ OK: {csv_path}")
-                    convertidos.append(csv_name)
-                except Exception as e:
-                    print(f"✖ Erro em {archive}: {e}")
+                print(f"✔ OK: {csv_path} e {parquet_path}")
+                convertidos.append(csv_path)
+            except Exception as e:
+                print(f"✖ Erro em {dbc_path}: {e}")
 
         print("Conversão concluída.")
         return convertidos
 
     def limpar_arquivos(self, file_list=None):
-        """Aplica filtragem de colunas e limpeza de nulos em .csv já convertidos (sobrescreve o arquivo)."""
-        arquivos_para_processar = (
-            file_list if file_list is not None else os.listdir(self.OUTPUT_DIR)
-        )
-        arquivos_para_processar = [f for f in arquivos_para_processar if f.lower().endswith(".csv")]
+        """Grava arquivos filtrados em curated sem alterar os CSVs de processed."""
+        processed_root = validate_nas_writable()
+        processed_root = os.path.join(processed_root, "processed")
+        if file_list is None:
+            arquivos_para_processar = []
+            for root, _, files in os.walk(processed_root):
+                arquivos_para_processar.extend(
+                    os.path.join(root, name)
+                    for name in files
+                    if name.lower().endswith(".csv")
+                )
+        else:
+            arquivos_para_processar = [
+                path if os.path.isabs(path) else os.path.join(processed_root, path)
+                for path in file_list
+            ]
+        arquivos_para_processar = [
+            path for path in arquivos_para_processar
+            if path.lower().endswith(".csv")
+        ]
 
         if not arquivos_para_processar:
             print("Nenhum arquivo .csv para limpar.")
@@ -155,25 +209,49 @@ class DataConversor:
 
         print(f"\nIniciando limpeza de {len(arquivos_para_processar)} arquivos...")
 
-        for archive in arquivos_para_processar:
+        for csv_path in arquivos_para_processar:
             try:
-                csv_path = os.path.join(self.OUTPUT_DIR, archive)
-
                 if not os.path.exists(csv_path):
                     print(f"✖ Arquivo não encontrado: {csv_path}")
                     continue
 
-                print(f"Limpando: {archive}")
+                relative_path = os.path.relpath(csv_path, processed_root)
+                if relative_path == os.pardir or relative_path.startswith(
+                    os.pardir + os.sep
+                ):
+                    raise ValueError(
+                        "O arquivo CSV precisa estar dentro da camada processed."
+                    )
 
+                output_dir = layer_path(
+                    "curated", os.path.dirname(relative_path), create=True
+                )
+                basename = os.path.splitext(os.path.basename(csv_path))[0]
+                curated_csv = os.path.join(output_dir, basename + ".csv")
+                curated_parquet = os.path.join(output_dir, basename + ".parquet")
+
+                print(f"Limpando: {csv_path}")
                 df = pd.read_csv(csv_path, low_memory=False)
                 df_limpo = self.limpar_e_filtrar(df)
-                df_limpo.to_csv(csv_path, index=False)
+                df_limpo.to_csv(curated_csv, index=False)
+                df_limpo.to_parquet(curated_parquet, index=False)
 
-                print(f"✔ OK: {csv_path}")
+                print(f"✔ OK: {curated_csv} e {curated_parquet}")
             except Exception as e:
-                print(f"✖ Erro em {archive}: {e}")
+                print(f"✖ Erro em {csv_path}: {e}")
 
         print("Limpeza concluída.")
+
+    def consultar_parquet(self, parquet_path):
+        """Exibe uma amostra de um Parquet consultado diretamente com DuckDB."""
+        validate_nas_mount()
+        if not os.path.isfile(parquet_path):
+            raise FileNotFoundError("Arquivo Parquet não encontrado: {}".format(parquet_path))
+
+        with duckdb.connect(database=":memory:") as connection:
+            return connection.execute(
+                "SELECT * FROM read_parquet(?) LIMIT 5", [parquet_path]
+            ).df()
 
 
 if __name__ == "__main__":

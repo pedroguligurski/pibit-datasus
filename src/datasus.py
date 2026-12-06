@@ -2,14 +2,15 @@ import os
 from ftplib import FTP
 from tqdm import tqdm
 
+from config import layer_path, validate_nas_writable
+
+
 class DataSUSCollector():
     def __init__(self):
         self.HOST = "ftp.datasus.gov.br"
         self.DIR_SIM = "/dissemin/publicos/SIM/CID10/DORES"
         self.DIR_SIH = "/dissemin/publicos/SIHSUS/200801_/Dados"
 
-        self.OUT = "./datasus_dbc"
-        
         self.REGIONS = {
             "Brasil" : "BR", "Acre" : "AC", "Alagoas": "AL", "Amapá" : "AP", 
             "Amazonas" : "AM", "Bahia": "BA", "Ceará" : "CE", "Distrito Federal" : "DF",
@@ -27,7 +28,7 @@ class DataSUSCollector():
         self.start_date = None
         self.end_date = None
         
-        os.makedirs(self.OUT, exist_ok=True)
+        self.raw_dir = None
 
     def _select_system(self):
         print("\n" + "=" * 64)
@@ -110,19 +111,25 @@ class DataSUSCollector():
     def _connect(self):
         if self.ftp is None:
             self.ftp = FTP(self.HOST)
-        self.ftp.login()
-        
-        target_dir = self.DIR_SIM if self.selected_system == "SIM" else self.DIR_SIH
-        self.ftp.cwd(target_dir)
+        try:
+            self.ftp.login()
+            target_dir = (
+                self.DIR_SIM if self.selected_system == "SIM" else self.DIR_SIH
+            )
+            self.ftp.cwd(target_dir)
+        except Exception:
+            self.ftp.close()
+            self.ftp = None
+            raise
         return self.ftp
     
     def _download(self, filename):
         ftp = self.ftp
-        local_path = os.path.join(self.OUT, filename)
+        local_path = os.path.join(self.raw_dir, filename)
 
         if os.path.exists(local_path):
             print(f"[SKIP] {filename}")
-            return
+            return None
 
         try:
             size = ftp.size(filename)
@@ -140,10 +147,14 @@ class DataSUSCollector():
 
                 ftp.retrbinary(f"RETR {filename}", callback)
 
-            print(f"[OK] {filename}")
+            print(f"[OK] {local_path}")
+            return local_path
 
         except Exception as e:
+            if os.path.exists(local_path):
+                os.remove(local_path)
             print(f"[ERRO] {filename} -> {e}")
+            return None
 
     def _filter_files(self, files):
         prefix = "DO" if self.selected_system == "SIM" else "RD"
@@ -218,29 +229,36 @@ class DataSUSCollector():
         self._select_system()
         self._select_region()
         self._get_date_range()
-        
+
+        validate_nas_writable()
+        self.raw_dir = layer_path(
+            "raw", self.selected_system, self.selected_uf, create=True
+        )
         ftp = self._connect()
 
-        print("\nListando arquivos no servidor...")
-        files = ftp.nlst()
+        try:
+            print("\nListando arquivos no servidor...")
+            files = self._filter_files(ftp.nlst())
 
-        files = self._filter_files(files)
+            print(f"Total de arquivos encontrados: {len(files)}")
+            if not files:
+                print("Nenhum arquivo corresponde aos critérios selecionados.")
+                return []
 
-        print(f"Total de arquivos encontrados: {len(files)}")
-        if len(files) == 0:
-            print("Nenhum arquivo corresponde aos critérios selecionados.")
-            ftp.quit()
-            return
-            
-        print("Iniciando download...\n")
+            print("Iniciando download...\n")
+            downloaded = []
+            for filename in files:
+                path = self._download(filename)
+                if path is not None:
+                    downloaded.append(path)
+        finally:
+            try:
+                ftp.quit()
+            finally:
+                self.ftp = None
 
-        for f in files:
-            self._download(f)
-
-        ftp.quit()
         print("\n✅ DOWNLOAD FINALIZADO")
-
-        return files
+        return downloaded
 
 if __name__ == "__main__":
     collector = DataSUSCollector()

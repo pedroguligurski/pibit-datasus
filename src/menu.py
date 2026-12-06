@@ -1,7 +1,5 @@
 import os
-import questionary
 from rich.console import Console
-from rich.panel import Panel
 
 from ui import selecionar_multiplos
 from ui import menu_principal
@@ -9,6 +7,7 @@ from ui import menu_continuar
 
 from datasus import DataSUSCollector
 from conversor import DataConversor
+from config import validate_nas_mount
 
 # Inicializa o console do Rich para impressões coloridas e painéis
 console = Console()
@@ -27,10 +26,14 @@ class Menu:
             print("Diretório inexistente.")
             return []
 
-        arquivos = sorted(
-            f for f in os.listdir(diretorio)
-            if f.lower().endswith(extensao)
-        )
+        arquivos = []
+        for root, _, filenames in os.walk(diretorio):
+            arquivos.extend(
+                os.path.relpath(os.path.join(root, filename), diretorio)
+                for filename in filenames
+                if filename.lower().endswith(extensao)
+            )
+        arquivos.sort()
 
         if not arquivos:
             print("Nenhum arquivo encontrado.")
@@ -65,7 +68,7 @@ class Menu:
         arquivos_baixados = self.collector.get_files()
 
         if not arquivos_baixados:
-            console.print("\n[bold yellow]Nenhum arquivo novo ou filtrado para conversão.[/bold yellow]")
+            console.print("\n[bold yellow]Nenhum arquivo novo foi baixado.[/bold yellow]")
             input("\nPressione Enter para voltar ao menu...")
             return
 
@@ -75,7 +78,10 @@ class Menu:
 
     def _fluxo_conversao(self, arquivos=None):
         if arquivos is None:
-            arquivos = self._selecionar_arquivos(self.conversor.DIR, ".dbc", "arquivos .dbc")
+            validate_nas_mount()
+            arquivos = self._selecionar_arquivos(
+                self.conversor.RAW_DIR, ".dbc", "arquivos .dbc"
+            )
             if not arquivos:
                 return
 
@@ -92,12 +98,30 @@ class Menu:
 
     def _fluxo_limpeza(self, arquivos=None):
         if arquivos is None:
-            arquivos = self._selecionar_arquivos(self.conversor.OUTPUT_DIR, ".csv", "arquivos .csv")
+            validate_nas_mount()
+            arquivos = self._selecionar_arquivos(
+                self.conversor.PROCESSED_DIR, ".csv", "arquivos .csv"
+            )
             if not arquivos:
                 return
 
         self.conversor.limpar_arquivos(arquivos)
         console.print("\n[bold green]Processo de limpeza finalizado![/bold green]")
+        input("\nPressione Enter para voltar ao menu principal...")
+
+    def _fluxo_consulta_parquet(self):
+        validate_nas_mount()
+        arquivos = self._selecionar_arquivos(
+            self.conversor.DATA_ROOT, ".parquet", "arquivos Parquet"
+        )
+        if not arquivos:
+            return
+
+        for arquivo in arquivos:
+            caminho = os.path.join(self.conversor.DATA_ROOT, arquivo)
+            amostra = self.conversor.consultar_parquet(caminho)
+            console.print(f"\n[bold]Amostra de {arquivo}[/bold]")
+            console.print(amostra.to_string(index=False))
         input("\nPressione Enter para voltar ao menu principal...")
     # ------------------------------------------------------------------
     # Menu principal
@@ -108,6 +132,9 @@ class Menu:
 
             escolha = menu_principal()
 
+            if escolha is None:
+                break
+
             if escolha.startswith("📥"):
                 self._fluxo_download()
 
@@ -116,6 +143,9 @@ class Menu:
 
             elif escolha.startswith("🧹"):
                 self._fluxo_limpeza()
+
+            elif escolha.startswith("🔎"):
+                self._fluxo_consulta_parquet()
 
             elif escolha.startswith("🚪"):
                 break

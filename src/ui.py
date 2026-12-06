@@ -14,7 +14,7 @@ def titulo():
     console.print(
         Panel.fit(
             "[bold cyan]ETL DataSUS[/bold cyan]\n"
-            "[white]Download • Conversão • Limpeza[/white]",
+            "[white]Download • Conversão • Consulta DuckDB • Curadoria[/white]",
             border_style="cyan",
         ),
         justify="center",
@@ -33,6 +33,7 @@ def menu_principal():
             "📥 Baixar arquivos do DATASUS",
             "🔄 Converter arquivos (.dbc → .csv)",
             "🧹 Limpar arquivos convertidos",
+            "🔎 Consultar arquivo Parquet (DuckDB)",
             "🚪 Sair",
         ],
     ).ask()

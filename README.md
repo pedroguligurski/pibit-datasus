@@ -1,62 +1,75 @@
-# Instruções rápidas
+# ETL DataSUS
 
-Este repositório contém um sistema para processar os arquivos
-fornecidos.
+Aplicação de terminal para baixar microdados do DATASUS, converter DBC para
+CSV e Parquet, e consultar arquivos Parquet diretamente no NAS com DuckDB.
 
-## Pré-requisitos
+## Requisitos e instalação
 
--   Python 3.8+ instalado
+É necessário Python, acesso ao FTP do DATASUS para downloads e acesso de
+leitura e escrita ao NAS. As dependências estão em `requirements.txt`.
+Execute a instalação no ambiente virtual do projeto:
 
-## Passos (do zero)
-
-### 1. (Opcional) Crie e ative um ambiente virtual
-
-**Windows (PowerShell):**
-
-``` powershell
-python -m venv venv
-.\venv\Scripts\Activate.ps1
-```
-
-**macOS / Linux (Terminal):**
-
-``` bash
+```bash
 python3 -m venv venv
 source venv/bin/activate
+python -m pip install -r requirements.txt
 ```
 
-### 2. Instale as dependências
+No Windows, a criação e ativação do ambiente pode ser feita com
+`python -m venv venv` e `.\venv\Scripts\Activate.ps1`.
 
-**Windows:**
+## Configuração do NAS
 
-``` powershell
-python -m pip install -r .\requirements.txt
+O diretório de montagem esperado é `/home/pedro/DATASUS_NAS` e a raiz dos
+dados é `/home/pedro/DATASUS_NAS/DATASUS`. Esses caminhos podem ser
+substituídos pelas variáveis de ambiente `DATASUS_MOUNT` e `DATASUS_ROOT`.
+`DATASUS_ROOT` deve ficar dentro de `DATASUS_MOUNT`.
+
+Antes de executar downloads ou conversões, monte o NAS com permissão de
+leitura e escrita e confirme essa permissão no próprio servidor. O programa
+verifica o ponto de montagem e testa a criação e remoção de um arquivo
+temporário na raiz antes de baixar ou processar dados; não coloque credenciais
+no código, no Git ou em arquivos versionados.
+
+Exemplo no Linux:
+
+```bash
+export DATASUS_MOUNT=/home/pedro/DATASUS_NAS
+export DATASUS_ROOT=/home/pedro/DATASUS_NAS/DATASUS
+python src/main.py
 ```
 
-**macOS / Linux:**
+## Fluxo de dados
 
-``` bash
-python3 -m pip install -r requirements.txt
+Os arquivos mantêm o sistema e a região em diretórios separados:
+
+```text
+DATASUS/
+  raw/{SIM|SIH}/{UF|BR}/             # DBC originais
+  processed/{SIM|SIH}/{UF|BR}/       # CSV e Parquet sem limpeza
+  curated/{SIM|SIH}/{UF|BR}/         # CSV e Parquet filtrados
 ```
 
-> Caso `pip3` não esteja disponível, utilize `pip`.
+No menu de terminal:
 
-### 3. Execute o programa principal
+1. **Baixar** solicita SIM ou SIH, região e período (`AAAAMM`). O SIM é
+   filtrado por ano; o SIH, por ano e mês. São reportados e encaminhados para
+   conversão somente os arquivos efetivamente baixados.
+2. **Converter** grava CSV e Parquet brutos em `processed`, mantendo os DBCs
+   em `raw`. Se apenas um dos formatos de saída estiver faltando, a conversão
+   cria o formato ausente sem reprocessar etapas já concluídas. DBFs
+   intermediários são removidos mesmo quando a conversão falha.
+3. **Limpar** aplica as colunas configuradas em `colunas_desejadas.txt` e a
+   opção interativa de remoção de nulos. O resultado vai para `curated`; os
+   arquivos de `processed` não são alterados.
+4. **Consultar Parquet** executa uma consulta DuckDB limitada a cinco linhas
+   sobre o arquivo escolhido, diretamente no NAS.
 
-**Windows:**
+Quando não há colunas válidas configuradas, todas as colunas são mantidas.
+Com remoção de nulos ativada, linhas incompletas são descartadas nas colunas
+selecionadas; sem colunas selecionadas, somente linhas totalmente vazias são
+removidas.
 
-``` powershell
-python .\src\main.py
-```
-
-**macOS / Linux:**
-
-``` bash
-python3 src/main.py
-```
-
-> Se o comando `python3` não existir no seu ambiente, utilize `python`.
-
-------------------------------------------------------------------------
-
-Pronto! O sistema será iniciado executando `src/main.py`.
+Comece validando o fluxo com um único DBC e confira os arquivos de saída antes
+de processar grandes volumes. Configure `DATASUS_ROOT` em uma área de teste
+montada se não quiser gravar na raiz padrão.

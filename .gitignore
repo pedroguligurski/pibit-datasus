@@ -1,3 +1,31 @@
-/venv
+/venv/
+.venv/
 */datasus_dbc
-\__pycache__
+__pycache__/
+
+# Arquivos de dados e temporários gerados não devem ser versionados.
+*.dbc
+*.dbf
+*.parquet
+*.duckdb
+*.db
+*.sqlite
+*.sqlite3
+*.tmp
+**/.datasus-write-test-*
+/datasus_dbc/
+/datasus_dbc/resultados/*.csv
+**/raw/**/*.csv
+**/processed/**/*.csv
+**/curated/**/*.csv
+
+# Credenciais locais e arquivos de ambiente.
+.env
+.env.*
+!.env.example
+*.credentials
+*.cred
+*.smbcredentials
+.smbcredentials
+credentials
+credentials.*
