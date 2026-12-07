@@ -2,7 +2,11 @@ import os
 import tempfile
 
 
-DEFAULT_NAS_MOUNT = "/home/pedro/DATASUS_NAS"
+DEFAULT_NAS_MOUNT = (
+    os.path.join(os.path.expanduser("~"), "DATASUS_NAS")
+    if os.name == "nt"
+    else "/home/pedro/DATASUS_NAS"
+)
 DEFAULT_DATASUS_ROOT = os.path.join(DEFAULT_NAS_MOUNT, "DATASUS")
 
 

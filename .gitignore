@@ -6,7 +6,10 @@ __pycache__/
 # Arquivos de dados e temporários gerados não devem ser versionados.
 *.dbc
 *.dbf
+*.DBC
+*.DBF
 *.parquet
+*.PARQUET
 *.duckdb
 *.db
 *.sqlite

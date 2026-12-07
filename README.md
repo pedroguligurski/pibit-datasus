@@ -20,10 +20,14 @@ No Windows, a criação e ativação do ambiente pode ser feita com
 
 ## Configuração do NAS
 
-O diretório de montagem esperado é `/home/pedro/DATASUS_NAS` e a raiz dos
-dados é `/home/pedro/DATASUS_NAS/DATASUS`. Esses caminhos podem ser
-substituídos pelas variáveis de ambiente `DATASUS_MOUNT` e `DATASUS_ROOT`.
-`DATASUS_ROOT` deve ficar dentro de `DATASUS_MOUNT`.
+No Linux, por padrão, o diretório de montagem esperado é
+`/home/pedro/DATASUS_NAS` e a raiz dos dados é
+`/home/pedro/DATASUS_NAS/DATASUS`. No Windows, o padrão é
+`%USERPROFILE%\DATASUS_NAS` e a raiz é sua subpasta `DATASUS`. Se o NAS estiver
+mapeado em outra unidade ou caminho, configure `DATASUS_MOUNT` e
+`DATASUS_ROOT` com caminhos absolutos. Em ambos os sistemas, `DATASUS_ROOT`
+deve ficar dentro de `DATASUS_MOUNT`, e o caminho de montagem precisa
+corresponder a um NAS realmente montado.
 
 Antes de executar downloads ou conversões, monte o NAS com permissão de
 leitura e escrita e confirme essa permissão no próprio servidor. O programa
@@ -38,6 +42,19 @@ export DATASUS_MOUNT=/home/pedro/DATASUS_NAS
 export DATASUS_ROOT=/home/pedro/DATASUS_NAS/DATASUS
 python src/main.py
 ```
+
+Exemplo no Windows PowerShell, supondo que o NAS esteja mapeado como `Z:`:
+
+```powershell
+$env:DATASUS_MOUNT = "Z:\"
+$env:DATASUS_ROOT = "Z:\DATASUS"
+python src\main.py
+```
+
+Também é possível usar o caminho UNC do compartilhamento, por exemplo
+`\\servidor\compartilhamento`, em `DATASUS_MOUNT`. O Windows precisa estar
+conectado ao NAS com permissão de leitura e escrita antes de executar o
+programa.
 
 ## Fluxo de dados
 

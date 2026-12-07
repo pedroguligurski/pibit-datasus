@@ -94,6 +94,18 @@ class DataPipelineTests(unittest.TestCase):
 
         self.assertFalse((self.data_root / "raw").exists())
 
+    def test_conversor_initializes_with_windows_default_paths(self):
+        windows_root = str(self.data_root)
+        with (
+            patch.dict(os.environ, {}, clear=True),
+            patch("config.os.name", "nt"),
+            patch("config.DEFAULT_NAS_MOUNT", str(self.mount)),
+            patch("config.DEFAULT_DATASUS_ROOT", windows_root),
+        ):
+            converter = DataConversor()
+
+        self.assertEqual(converter.DATA_ROOT, windows_root)
+
 
 if __name__ == "__main__":
     unittest.main()
